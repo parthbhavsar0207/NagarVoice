@@ -1,4 +1,4 @@
-# NagarVoice (Suno) — Civic Voice Reporting & Triage Platform
+# NagarVoice — Civic Voice Reporting & Triage Platform
 
 NagarVoice is a multilingual civic grievance reporting and municipal triage web application built with React, TypeScript, Vite, and Tailwind CSS v4. Citizens can speak or type road, drainage, waterlogging, streetlight, obstruction, and traffic-safety issues in regional Indian languages, attach camera photos, pin exact GPS or manual addresses on a live map, inspect automatic English translations, and track resolution progress — while municipal administrators manage dispatch and ward advisories from a dedicated console.
 
