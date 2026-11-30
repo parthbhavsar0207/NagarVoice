@@ -1,510 +1,614 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, MouseEvent } from 'react'
-import { createDemoTicket, formatTicketTime, loadDemoTickets, saveDemoTicket } from './demoTickets.ts'
-import type { DemoTicket } from './demoTickets.ts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AdminAuthGate } from './components/AdminAuthGate.tsx'
+import { CitizenAuthModal } from './components/CitizenAuthModal.tsx'
+import { CitizenProfileModal } from './components/CitizenProfileModal.tsx'
+import { formatFullAddress } from './components/LocationAddressControl.tsx'
+import type { StructuredAddress } from './components/LocationAddressControl.tsx'
+import { CitizenHeader, PrototypeFooter } from './components/ShellNav.tsx'
+import {
+  loadAdminSession,
+  loadCitizenSession,
+  saveAdminSession,
+  saveCitizenSession,
+} from './data/authStore.ts'
+import type { CitizenUser } from './data/authStore.ts'
+import { getLanguageOption } from './data/indianLanguages.ts'
+import {
+  ADVISORIES_KEY,
+  CUSTOM_REPORTS_KEY,
+  createNewCivicReport,
+  loadAllReports,
+  loadWardAdvisories,
+  saveCustomReports,
+  saveWardAdvisories,
+} from './data/reportsStore.ts'
+import type { AppRoute, CivicReport, WardAdvisory } from './data/reportsStore.ts'
+import { processCivicTranscript } from './services/civicAiProcessor.ts'
 import { useSpeechRecognition } from './useSpeechRecognition.ts'
-import type { SpeechActivity, SpeechField, SpeechLanguage } from './useSpeechRecognition.ts'
+import type { SpeechField } from './useSpeechRecognition.ts'
+import { AuthorityDashboardView } from './views/AuthorityDashboardView.tsx'
+import { CitizenPortalView } from './views/CitizenPortalView.tsx'
+import { TrackReportsView } from './views/TrackReportsView.tsx'
+import { VoiceReportStudioView } from './views/VoiceReportStudioView.tsx'
 
-type Step = 'report' | 'location' | 'review' | 'success' | 'tickets' | 'ticket'
-
-const speechAction = {
-  starting: 'Cancel',
-  listening: 'Stop',
-  stopping: 'Cancel',
-}
-
-function MicrophoneIcon() {
-  return (
-    <svg
-      width="32"
-      height="32"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-      <line x1="12" x2="12" y1="19" y2="22" />
-    </svg>
-  )
-}
-
-function VoiceButton({
-  field,
-  inputId,
-  phase,
-  onToggle,
-  unavailable = false,
-  large = false,
-}: {
-  field: SpeechField
-  inputId: string
-  phase?: SpeechActivity['phase']
-  onToggle: () => void
-  unavailable?: boolean
-  large?: boolean
-}) {
-  const className = large ? 'mic-button' : 'field-mic-button'
-  const action = phase ? speechAction[phase] : 'Dictate'
-  const fieldLabel = field === 'issue' ? 'pothole description' : 'location'
-  const label = !phase ? `Dictate ${fieldLabel}` : `${action} dictation for ${fieldLabel}`
-
-  return (
-    <button
-      type="button"
-      className={className}
-      data-phase={phase}
-      aria-label={large ? undefined : label}
-      aria-controls={inputId}
-      aria-describedby="speech-status"
-      disabled={unavailable}
-      onClick={onToggle}
-    >
-      <span className={large ? 'mic-icon-ring' : undefined}>
-        <MicrophoneIcon />
-      </span>
-      <span className={large ? 'mic-label' : undefined}>
-        {large ? (unavailable ? 'Dictation unavailable' : label) : action}
-      </span>
-    </button>
-  )
+function getInitialRoute(): AppRoute {
+  const hash = window.location.hash.replace('#', '')
+  if (
+    hash === 'citizen-portal' ||
+    hash === 'voice-report' ||
+    hash === 'track-reports' ||
+    hash === 'overview'
+  ) {
+    return hash
+  }
+  return 'citizen-portal'
 }
 
 export default function App() {
-  const [step, setStep] = useState<Step>('report')
-  const [issue, setIssue] = useState('')
-  const [location, setLocation] = useState('')
-  const [tickets, setTickets] = useState(loadDemoTickets)
-  const [selectedTicket, setSelectedTicket] = useState<DemoTicket | null>(null)
-  const [unsavedReferences, setUnsavedReferences] = useState<string[]>([])
-  const [speechField, setSpeechField] = useState<SpeechField>('issue')
-  const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>('en-IN')
-  const [inlineSpeechStatus, setInlineSpeechStatus] = useState<SpeechField | null>(null)
-  const previousStep = useRef(step)
-  const stepHeading = useRef<HTMLHeadingElement>(null)
-  const transcriptInput = useRef<HTMLTextAreaElement>(null)
-  const hasIssue = Boolean(issue.trim())
-  const hasLocation = Boolean(location.trim())
-  const speech = useSpeechRecognition((field, text) => {
-    const setField = field === 'issue' ? setIssue : setLocation
-    setField((previous) => previous && !/\s$/.test(previous) ? `${previous} ${text}` : previous + text)
+  const [route, setRoute] = useState<AppRoute>(getInitialRoute)
+  const [adminOfficer, setAdminOfficer] = useState<string | null>(loadAdminSession)
+  const [citizenUser, setCitizenUser] = useState<CitizenUser | null>(loadCitizenSession)
+  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup' | null>(null)
+  const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [reports, setReports] = useState<CivicReport[]>(loadAllReports)
+  const [advisories, setAdvisories] = useState<WardAdvisory[]>(loadWardAdvisories)
+  const [selectedReportId, setSelectedReportId] = useState<string>(
+    () => loadAllReports()[0]?.id ?? 'NV-8821',
+  )
+  const [languageId, setLanguageId] = useState<string>('en-IN')
+  const [address, setAddress] = useState<StructuredAddress>({
+    street: '100 Feet Rd, HAL 2nd Stage',
+    area: 'Indiranagar',
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    pincode: '560038',
+    coordinates: '12.9784° N, 77.6408° E',
   })
-  const isDictating = speech.activity !== null
-  const dictationGuard = isDictating ? {
-    'aria-disabled': true,
-    'aria-describedby': 'speech-status',
-    onClick: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault(),
-  } : undefined
+  const [draftIssue, setDraftIssue] = useState('')
+  const [draftClarification, setDraftClarification] = useState('')
+  const [draftPhotos, setDraftPhotos] = useState<string[]>([])
+  const [noteDraft, setNoteDraft] = useState('')
+  const [openLocationEditorSignal, setOpenLocationEditorSignal] = useState(0)
+  const [toast, setToast] = useState<string | null>(null)
+  const toastTimeout = useRef<number | null>(null)
+
+  const currentLang = getLanguageOption(languageId)
+
+  const showToast = useCallback((message: string) => {
+    setToast(message)
+    if (toastTimeout.current) window.clearTimeout(toastTimeout.current)
+    toastTimeout.current = window.setTimeout(() => setToast(null), 3200)
+  }, [])
+
+  const speech = useSpeechRecognition((field, text, result) => {
+    if (field === 'issue') {
+      setDraftIssue((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
+      showToast(
+        result
+          ? `Transcribed ${currentLang.nativeName} via ${result.metadata.providerName}.`
+          : `Printed ${currentLang.nativeName} speech into transcript.`,
+      )
+    } else if (field === 'location') {
+      setAddress((prev) => ({ ...prev, street: text }))
+      showToast('Street/landmark updated via voice.')
+    } else if (field === 'clarification') {
+      setDraftClarification((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
+      showToast('Clarification updated via voice.')
+    } else if (field === 'note') {
+      setNoteDraft((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
+      showToast('Follow-up note dictated.')
+    }
+  })
+
+  function handleRetrySpeech(field: SpeechField) {
+    speech.retryRecording(field, currentLang.code)
+  }
+
+  function syncAddressFromUser(user: CitizenUser) {
+    setAddress((prev) => {
+      const cityChanged =
+        user.city.trim().length > 0 &&
+        user.city.trim().toLowerCase() !== prev.city.trim().toLowerCase()
+      if (cityChanged) {
+        return {
+          street: '',
+          area: '',
+          city: user.city.trim(),
+          state: user.state.trim() || prev.state,
+          pincode: '',
+          coordinates: 'Manual Address',
+        }
+      }
+      return {
+        ...prev,
+        city: user.city || prev.city,
+        state: user.state || prev.state,
+      }
+    })
+  }
 
   useEffect(() => {
-    if (previousStep.current !== step) {
-      previousStep.current = step
-      stepHeading.current?.focus()
-    }
-  }, [step])
+    const onHashChange = () => setRoute(getInitialRoute())
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
-  function goToStep(nextStep: Step) {
+  // Cross-tab storage synchronization
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CUSTOM_REPORTS_KEY) {
+        setReports(loadAllReports())
+      } else if (e.key === ADVISORIES_KEY) {
+        setAdvisories(loadWardAdvisories())
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  function navigateTo(next: AppRoute) {
     speech.resetSpeech()
-    setInlineSpeechStatus(null)
-    setSpeechField(nextStep === 'location' ? 'location' : 'issue')
-    setStep(nextStep)
+    setRoute(next)
+    window.location.hash = next
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function focusField(field: SpeechField) {
-    if (speech.activity && speech.activity.field !== field) {
-      speech.cancelSpeech()
-      setInlineSpeechStatus(field)
+  function handleLanguageChange(nextLangId: string) {
+    speech.resetSpeech()
+    setLanguageId(nextLangId)
+    const option = getLanguageOption(nextLangId)
+    showToast(`Language set to ${option.nativeName} (${option.name})`)
+  }
+
+  function handleToggleSpeech(field: SpeechField) {
+    speech.toggleSpeech(field, currentLang.code)
+  }
+
+  function updateReports(updater: (prev: CivicReport[]) => CivicReport[]): boolean {
+    let savedOk = true
+    setReports((prev) => {
+      const next = updater(prev)
+      savedOk = saveCustomReports(next)
+      if (!savedOk) {
+        showToast('Browser storage quota is full. Older photos may not persist after reload.')
+      }
+      return next
+    })
+    return savedOk
+  }
+
+  function handleCreateReport(params: {
+    rawTranscript: string
+    englishTranslation?: string
+    title?: string
+    aiAssessment?: string
+    audioDuration?: string
+    confidence?: string
+    location: string
+    city?: string
+    state?: string
+    coordinates?: string
+    clarification?: string
+    languageLabel: string
+    category?: string
+    urgencyScore?: number
+    photos?: string[]
+  }) {
+    const ai = processCivicTranscript({
+      transcript: params.rawTranscript,
+      clarification: params.clarification,
+      addressStreet: address.street,
+      addressCity: params.city ?? address.city,
+      photoCount: params.photos?.length ?? 0,
+      overrideCategory: params.category,
+    })
+    const meta = speech.lastTranscription?.metadata
+    const baseReport = createNewCivicReport({
+      ...params,
+      title: params.title ?? ai.generatedTitle,
+      aiAssessment: params.aiAssessment ?? ai.structuredDescription,
+      category: params.category ?? ai.category,
+      urgencyScore: params.urgencyScore ?? ai.urgency.score,
+      audioDuration: params.audioDuration ?? (meta ? speech.formattedDuration : '00:00'),
+      confidence:
+        params.confidence ??
+        (typeof meta?.confidence === 'number' ? `${Math.round(meta.confidence * 100)}%` : 'Manual'),
+    })
+    const enrichedReport: CivicReport = {
+      ...baseReport,
+      source: citizenUser ? `Citizen (${citizenUser.fullName})` : baseReport.source,
     }
-    setSpeechField(field)
+    const persisted = updateReports((prev) => [enrichedReport, ...prev])
+    setSelectedReportId(enrichedReport.id)
+    setDraftIssue('')
+    setDraftPhotos([])
+    if (persisted) {
+      showToast(`Report #${enrichedReport.id} submitted and saved.`)
+    }
+    return enrichedReport
   }
 
-  function toggleFieldSpeech(field: SpeechField, inline: boolean) {
-    setSpeechField(field)
-    setInlineSpeechStatus(inline ? field : null)
-    speech.toggleSpeech(field, speechLanguage)
+  function handleQuickCitizenSubmit(
+    issue: string,
+    loc: string,
+    photos: string[],
+    englishTranslation?: string,
+  ) {
+    const ai = processCivicTranscript({
+      transcript: issue,
+      addressStreet: address.street,
+      addressCity: address.city,
+      photoCount: photos.length,
+    })
+    const report = handleCreateReport({
+      rawTranscript: issue,
+      englishTranslation: englishTranslation ?? issue,
+      title: ai.generatedTitle,
+      aiAssessment: ai.structuredDescription,
+      location: loc,
+      city: address.city,
+      state: address.state,
+      coordinates: address.coordinates,
+      languageLabel: `${currentLang.nativeName} (${currentLang.name})`,
+      category: ai.category,
+      urgencyScore: ai.urgency.score,
+      photos,
+    })
+    setSelectedReportId(report.id)
+    navigateTo('track-reports')
   }
 
-  function phaseFor(field: SpeechField) {
-    return speech.activity?.field === field ? speech.activity.phase : undefined
+  function handleDispatchReport(id: string) {
+    updateReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              dispatched: true,
+              status: r.status === 'submitted' || r.status === 'acknowledged' ? 'in-progress' : r.status,
+              statusLabel: r.status === 'resolved' ? r.statusLabel : 'Crew Dispatched',
+              dispatchUpdate: 'Rapid Response Crew Dispatched from Control Room.',
+              timeline: [
+                ...r.timeline,
+                {
+                  title: 'Crew Dispatched by Ward Superintendent',
+                  timestamp: 'Just now',
+                  description: 'Field repair unit assigned via Authority Console.',
+                  state: 'active',
+                },
+              ],
+            }
+          : r,
+      ),
+    )
+    showToast(`Crew dispatched for #${id}.`)
   }
 
-  function fieldMic(field: SpeechField, inputId: string) {
-    if (speech.unavailable) return null
+  function handleResolveReport(id: string) {
+    updateReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              status: 'resolved',
+              statusLabel: 'Resolved',
+              dispatchUpdate: 'Issue rectified and verified by Ward Officer.',
+              eta: 'Completed',
+              timeline: [
+                ...r.timeline.map((t) => ({ ...t, state: 'done' as const })),
+                {
+                  title: 'Resolved & Closed by Ward Officer',
+                  timestamp: 'Just now',
+                  description: 'Physical rectification confirmed and ticket closed.',
+                  state: 'done',
+                },
+              ],
+            }
+          : r,
+      ),
+    )
+    showToast(`Report #${id} marked as Resolved.`)
+  }
 
-    return (
-      <VoiceButton
-        field={field}
-        inputId={inputId}
-        phase={phaseFor(field)}
-        onToggle={() => toggleFieldSpeech(field, true)}
-      />
+  function handleWithdrawReport(id: string) {
+    updateReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              status: 'rejected',
+              statusLabel: 'Withdrawn',
+              dispatchUpdate: 'Withdrawn by citizen.',
+            }
+          : r,
+      ),
+    )
+    showToast(`Report #${id} withdrawn.`)
+  }
+
+  function handleAddNote(id: string, note: string) {
+    updateReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              timeline: [
+                ...r.timeline,
+                {
+                  title: 'Citizen Follow-up Note Added',
+                  timestamp: 'Just now',
+                  description: note,
+                  state: 'done',
+                },
+              ],
+            }
+          : r,
+      ),
+    )
+    showToast(`Follow-up note attached to #${id}.`)
+  }
+
+  function handleUpdateReportPhotos(id: string, photos: string[]) {
+    updateReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              photos,
+              photoUrl: photos[0] ?? '',
+              photoId: photos.length ? `#EVD-${id.slice(-4)}` : '',
+            }
+          : r,
+      ),
     )
   }
 
-  function fieldSpeechStatus(field: SpeechField) {
-    if (inlineSpeechStatus !== field || !speech.status) return null
-
-    return <p className="speech-status" data-tone={speech.tone} aria-hidden="true">{speech.status}</p>
-  }
-
-  function handleReportSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!hasIssue || isDictating) return
-    goToStep(hasLocation ? 'review' : 'location')
-  }
-
-  function handleLocationSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (hasLocation && !isDictating) goToStep('review')
-  }
-
-  function handleConfirm(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!hasIssue || !hasLocation || isDictating) return
-
-    const ticket = createDemoTicket(issue, location)
-    if (!saveDemoTicket(ticket)) {
-      setUnsavedReferences((previous) => [...previous, ticket.reference])
+  function handlePublishAdvisory(title: string, message: string) {
+    const newAdv: WardAdvisory = {
+      id: `ADV-${Date.now()}`,
+      title,
+      message,
+      createdAt: new Date().toISOString(),
     }
-    setTickets((previous) => [ticket, ...previous])
-    setSelectedTicket(ticket)
-    setIssue('')
-    setLocation('')
-    goToStep('success')
+    const next = [newAdv, ...advisories].slice(0, 5)
+    setAdvisories(next)
+    saveWardAdvisories(next)
+    showToast('Ward advisory published to Citizen Portal.')
   }
 
-  function openTicket(ticket: DemoTicket) {
-    setSelectedTicket(ticket)
-    goToStep('ticket')
-  }
+  if (route === 'overview') {
+    if (!adminOfficer) {
+      return (
+        <AdminAuthGate
+          onAuthenticate={(officer) => {
+            saveAdminSession(officer)
+            setAdminOfficer(officer)
+            showToast(`Signed in as ${officer}`)
+          }}
+          onBackToCitizen={() => navigateTo('citizen-portal')}
+        />
+      )
+    }
 
-  const speechSettings = (
-    <div className="speech-settings">
-      {!speech.unavailable && (
-        <>
-          <div className="speech-language">
-            <label htmlFor="speech-language">Speech language</label>
-            <select
-              id="speech-language"
-              className="report-input"
-              aria-describedby="speech-hint"
-              value={speechLanguage}
-              disabled={isDictating}
-              onChange={(event) => {
-                speech.resetSpeech()
-                setSpeechLanguage(event.target.value === 'hi-IN' ? 'hi-IN' : 'en-IN')
-              }}
-            >
-              <option value="en-IN">English (India)</option>
-              <option value="hi-IN" lang="hi">हिन्दी (Hindi)</option>
-            </select>
+    return (
+      <>
+        <AuthorityDashboardView
+          reports={reports}
+          officerName={adminOfficer}
+          languageId={languageId}
+          onLanguageChange={handleLanguageChange}
+          address={address}
+          onAddressChange={setAddress}
+          onNavigate={navigateTo}
+          onSignOut={() => {
+            saveAdminSession(null)
+            setAdminOfficer(null)
+            navigateTo('citizen-portal')
+            showToast('Signed out of Authority Console.')
+          }}
+          onDispatchReport={handleDispatchReport}
+          onResolveReport={handleResolveReport}
+          onPublishAdvisory={handlePublishAdvisory}
+          onNotify={showToast}
+        />
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-6 right-6 z-50 transition-all duration-300 pointer-events-none ${
+            toast ? 'translate-y-0 opacity-100' : 'translate-y-24 opacity-0'
+          }`}
+        >
+          <div className="bg-inverse-surface text-inverse-on-surface px-space-md py-space-sm rounded-lg shadow-xl flex items-center gap-space-sm font-label-md text-label-md max-w-sm">
+            <span className="material-symbols-outlined text-inverse-primary text-[20px] shrink-0">
+              check_circle
+            </span>
+            <span>{toast}</span>
           </div>
-          <p className="mic-hint" id="speech-hint">Choose one language per recording. You can type in either field.</p>
-        </>
-      )}
-      <p
-        className={`speech-status${inlineSpeechStatus ? ' visually-hidden' : ''}`}
-        id="speech-status"
-        role="status"
-        data-tone={speech.tone}
-      >
-        {speech.status}
-      </p>
-    </div>
-  )
+        </div>
+      </>
+    )
+  }
+
+  const headerLocationLabel =
+    address.street || formatFullAddress(address) || 'Add Location'
 
   return (
-    <div className="page">
-      <main className="app-shell">
-        <header className="header">
-          <h1 className="brand-title">Suno</h1>
-          <div className="brand-badge">Pothole reporting prototype</div>
-        </header>
-
-        {step === 'report' && (
-          <section className="report-panel report-step" aria-labelledby="report-title">
-            <div className="step-intro">
-              <h2 className="step-title" id="report-title" ref={stepHeading} tabIndex={-1}>
-                <span className="step-kicker">Step 1 of 3</span>
-                Report a pothole
-              </h2>
-              <p className="step-description">Describe the pothole and tell us where to find it.</p>
-              {tickets.length > 0 && (
-                <button type="button" className="report-button report-button--secondary" onClick={() => goToStep('tickets')}>
-                  View demo tickets
-                </button>
-              )}
-            </div>
-            <section className="mic-section" aria-label="Speech input">
-              <VoiceButton
-                field={speechField}
-                inputId={`report-${speechField}`}
-                phase={phaseFor(speechField)}
-                unavailable={Boolean(speech.unavailable)}
-                onToggle={() => toggleFieldSpeech(speechField, false)}
-                large
+    <>
+      <div className="min-h-screen flex flex-col bg-surface">
+        <CitizenHeader
+          activeRoute={route}
+          onNavigate={navigateTo}
+          languageId={languageId}
+          onLanguageChange={handleLanguageChange}
+          locationLabel={headerLocationLabel}
+          reports={reports}
+          advisories={advisories}
+          citizenUser={citizenUser}
+          onOpenAuthModal={(mode) => setAuthModalMode(mode)}
+          onOpenProfileModal={() => setProfileModalOpen(true)}
+          onSignOutCitizen={() => {
+            saveCitizenSession(null)
+            setCitizenUser(null)
+            showToast('Signed out of your citizen account.')
+          }}
+          onSelectReport={(id) => {
+            setSelectedReportId(id)
+            navigateTo('track-reports')
+          }}
+          onOpenLocationEdit={() => {
+            navigateTo('citizen-portal')
+            setOpenLocationEditorSignal((n) => n + 1)
+          }}
+        />
+        <main className="flex-1 w-full pt-space-lg bg-surface">
+          <div className="max-w-7xl mx-auto px-gutter-desktop">
+            {route === 'citizen-portal' && (
+              <CitizenPortalView
+                reports={reports}
+                address={address}
+                onAddressChange={setAddress}
+                languageId={languageId}
+                speechPhase={speech.phase}
+                speechActivity={speech.activity}
+                speechStatus={speech.status}
+                speechInterim={speech.interimText}
+                speechTone={speech.tone}
+                speechUnavailable={speech.unavailable}
+                speechWaveform={speech.waveform}
+                speechDuration={speech.formattedDuration}
+                speechPermission={speech.permissionState}
+                lastTranscription={speech.lastTranscription}
+                hasRecordedAudio={speech.hasRecordedAudio}
+                onToggleSpeech={handleToggleSpeech}
+                onRetryRecording={handleRetrySpeech}
+                onRetryTranscription={speech.retryLastAudio}
+                onResetSpeech={speech.resetSpeech}
+                draftIssue={draftIssue}
+                onDraftIssueChange={setDraftIssue}
+                draftPhotos={draftPhotos}
+                onDraftPhotosChange={setDraftPhotos}
+                onSubmitQuickReport={handleQuickCitizenSubmit}
+                onOpenVoiceStudio={() => navigateTo('voice-report')}
+                onViewAllReports={() => navigateTo('track-reports')}
+                onSelectReport={(id) => {
+                  setSelectedReportId(id)
+                  navigateTo('track-reports')
+                }}
+                onNotify={showToast}
+                openLocationEditorSignal={openLocationEditorSignal}
               />
-              {speechSettings}
-            </section>
-
-            <form
-              className="report-form"
-              onSubmit={handleReportSubmit}
-            >
-              <div className="report-field">
-                <div className="report-field-header">
-                  <label htmlFor="report-issue">Pothole description</label>
-                  {fieldMic('issue', 'report-issue')}
-                </div>
-                <textarea
-                  id="report-issue"
-                  className="report-input"
-                  ref={transcriptInput}
-                  rows={4}
-                  placeholder="e.g. A deep pothole in the left lane"
-                  value={issue}
-                  onFocus={() => focusField('issue')}
-                  onChange={(event) => setIssue(event.target.value)}
-                  required
-                />
-                {fieldSpeechStatus('issue')}
-                {issue && (
-                  <button
-                    type="button"
-                    className="clear-button"
-                    onClick={() => {
-                      if (speech.activity?.field !== 'location') speech.resetSpeech()
-                      setIssue('')
-                      transcriptInput.current?.focus()
-                    }}
-                  >
-                    Clear description
-                  </button>
-                )}
-              </div>
-
-              <div className="report-location">
-                <div className="report-field">
-                  <div className="report-field-header">
-                    <label htmlFor="report-location">Location</label>
-                    {fieldMic('location', 'report-location')}
-                  </div>
-                  <input
-                    id="report-location"
-                    className="report-input"
-                    type="text"
-                    placeholder="e.g. Indiranagar 100 Feet Road"
-                    aria-describedby="report-location-hint"
-                    value={location}
-                    onFocus={() => focusField('location')}
-                    onChange={(event) => setLocation(event.target.value)}
-                  />
-                  <p className="field-hint" id="report-location-hint">Leave this blank to add a nearby landmark in the next step.</p>
-                  {fieldSpeechStatus('location')}
-                </div>
-                <button
-                  type="submit"
-                  className="report-button"
-                  disabled={!hasIssue && !isDictating}
-                  {...dictationGuard}
-                >
-                  {hasLocation ? 'Review report' : 'Add location'}
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
-
-        {step === 'location' && (
-          <form className="report-panel" aria-labelledby="location-title" onSubmit={handleLocationSubmit}>
-            <h2 className="step-title" id="location-title" ref={stepHeading} tabIndex={-1}>
-              <span className="step-kicker">Step 1 of 3</span>
-              Where is the pothole?
-            </h2>
-            <p className="step-description" id="location-hint">
-              Enter a nearby road, shop, bus stop, or landmark.
-            </p>
-            {speechSettings}
-            <div className="report-field">
-              <div className="report-field-header">
-                <label htmlFor="follow-up-location">Location</label>
-                {fieldMic('location', 'follow-up-location')}
-              </div>
-              <input
-                id="follow-up-location"
-                className="report-input"
-                type="text"
-                aria-describedby="location-hint"
-                value={location}
-                onFocus={() => focusField('location')}
-                onChange={(event) => setLocation(event.target.value)}
-                required
-              />
-              {fieldSpeechStatus('location')}
-            </div>
-            <div className="report-actions">
-              <button type="button" className="report-button report-button--secondary" onClick={() => goToStep('report')}>
-                Back to report details
-              </button>
-              <button
-                type="submit"
-                className="report-button"
-                disabled={!hasLocation && !isDictating}
-                {...dictationGuard}
-              >
-                Review report
-              </button>
-            </div>
-          </form>
-        )}
-
-        {step === 'review' && (
-          <form className="report-panel review-panel" aria-labelledby="review-title" onSubmit={handleConfirm}>
-            <h2 className="step-title" id="review-title" ref={stepHeading} tabIndex={-1}>
-              <span className="step-kicker">Step 2 of 3</span>
-              Review your report
-            </h2>
-            <p className="step-description">Check the description and location. You can edit both here.</p>
-            {speechSettings}
-            <div className="report-field">
-              <div className="report-field-header">
-                <label htmlFor="review-issue">Pothole description</label>
-                {fieldMic('issue', 'review-issue')}
-              </div>
-              <textarea
-                id="review-issue"
-                className="report-input"
-                rows={4}
-                value={issue}
-                onFocus={() => focusField('issue')}
-                onChange={(event) => setIssue(event.target.value)}
-                required
-              />
-              {fieldSpeechStatus('issue')}
-            </div>
-            <div className="report-field">
-              <div className="report-field-header">
-                <label htmlFor="review-location">Location</label>
-                {fieldMic('location', 'review-location')}
-              </div>
-              <input
-                id="review-location"
-                className="report-input"
-                type="text"
-                value={location}
-                onFocus={() => focusField('location')}
-                onChange={(event) => setLocation(event.target.value)}
-                required
-              />
-              {fieldSpeechStatus('location')}
-            </div>
-            <p className="ticket-notice" id="review-demo-notice">
-              <strong>Demo only.</strong> Suno does not send reports to government departments or track real repairs.
-            </p>
-            <div className="report-actions">
-              <button type="button" className="report-button report-button--secondary" onClick={() => goToStep('report')}>
-                Back to report details
-              </button>
-              <button
-                type="submit"
-                className="report-button"
-                disabled={(!hasIssue || !hasLocation) && !isDictating}
-                {...dictationGuard}
-                aria-describedby={isDictating ? 'speech-status review-demo-notice' : 'review-demo-notice'}
-              >
-                Create demo ticket
-              </button>
-            </div>
-          </form>
-        )}
-
-        {(step === 'success' || step === 'ticket') && selectedTicket && (
-          <section className={`report-panel${step === 'success' ? ' ticket-panel--created' : ''}`} aria-labelledby="success-title">
-            <div className="ticket-heading">
-              <h2 className="step-title" id="success-title" ref={stepHeading} tabIndex={-1}>
-                {step === 'success' && <span className="step-kicker">Step 3 of 3</span>}
-                {step === 'success' ? 'Demo ticket created' : 'Demo ticket'}
-              </h2>
-              {step === 'success' && <span className="ticket-created-mark" aria-hidden="true" />}
-            </div>
-            <p className="ticket-notice">
-              <strong>Demo only.</strong> Suno has not sent this report to a government department and cannot track a real repair.
-            </p>
-            <dl className="report-summary">
-              <div className="ticket-reference">
-                <dt>Reference number</dt>
-                <dd>{selectedTicket.reference}</dd>
-              </div>
-              <div className="ticket-created-at">
-                <dt>Created</dt>
-                <dd>
-                  <time dateTime={selectedTicket.createdAt}>{formatTicketTime(selectedTicket.createdAt)}</time>
-                </dd>
-              </div>
-              <div>
-                <dt>Pothole description</dt>
-                <dd>{selectedTicket.issue}</dd>
-              </div>
-              <div>
-                <dt>Location</dt>
-                <dd>{selectedTicket.location}</dd>
-              </div>
-            </dl>
-            <div>
-              <h3 className="section-title" id="ticket-timeline-title">Status timeline</h3>
-              <ol className="ticket-timeline" role="list" aria-labelledby="ticket-timeline-title">
-                <li>Report confirmed</li>
-                <li aria-current="step">{selectedTicket.status}</li>
-              </ol>
-            </div>
-            {unsavedReferences.includes(selectedTicket.reference) && (
-              <p className="step-description">
-                Browser storage is unavailable. This ticket is available until you refresh or close this tab.
-              </p>
             )}
-            <button type="button" className="report-button" onClick={() => goToStep('tickets')}>
-              {step === 'success' ? 'View demo tickets' : 'Back to demo tickets'}
-            </button>
-            {step === 'success' && (
-              <button type="button" className="report-button report-button--secondary" onClick={() => goToStep('report')}>
-                Start another report
-              </button>
-            )}
-          </section>
-        )}
 
-        {step === 'tickets' && (
-          <section className="report-panel" aria-labelledby="ticket-history-title">
-            <h2 className="step-title" id="ticket-history-title" ref={stepHeading} tabIndex={-1}>
-              Demo tickets
-            </h2>
-            <p className="step-description">Choose a ticket to view its report details and demo status.</p>
-            <ul className="ticket-list" role="list">
-              {tickets.map((ticket) => (
-                <li key={ticket.reference}>
-                  <button
-                    type="button"
-                    className="report-button report-button--secondary ticket-list-button"
-                    onClick={() => openTicket(ticket)}
-                  >
-                    <span className="ticket-list-location">{ticket.location}</span>
-                    <span className="ticket-list-reference">{ticket.reference}</span>
-                    <time dateTime={ticket.createdAt}>{formatTicketTime(ticket.createdAt)}</time>
-                    {unsavedReferences.includes(ticket.reference) && <span className="ticket-list-reference">This session only</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button type="button" className="report-button report-button--secondary" onClick={() => goToStep('report')}>
-              Back to report
-            </button>
-          </section>
-        )}
-      </main>
-    </div>
+            {route === 'voice-report' && (
+              <VoiceReportStudioView
+                address={address}
+                onAddressChange={setAddress}
+                languageId={languageId}
+                speechPhase={speech.phase}
+                speechActivity={speech.activity}
+                speechStatus={speech.status}
+                speechInterim={speech.interimText}
+                speechTone={speech.tone}
+                speechUnavailable={speech.unavailable}
+                speechWaveform={speech.waveform}
+                speechDuration={speech.formattedDuration}
+                speechPermission={speech.permissionState}
+                lastTranscription={speech.lastTranscription}
+                hasRecordedAudio={speech.hasRecordedAudio}
+                onToggleSpeech={handleToggleSpeech}
+                onRetryRecording={handleRetrySpeech}
+                onRetryTranscription={speech.retryLastAudio}
+                onResetSpeech={speech.resetSpeech}
+                draftIssue={draftIssue}
+                onDraftIssueChange={setDraftIssue}
+                draftClarification={draftClarification}
+                onDraftClarificationChange={setDraftClarification}
+                draftPhotos={draftPhotos}
+                onDraftPhotosChange={setDraftPhotos}
+                onCreateReport={handleCreateReport}
+                onTrackReport={(id) => {
+                  setSelectedReportId(id)
+                  navigateTo('track-reports')
+                }}
+                onBackHome={() => navigateTo('citizen-portal')}
+                onNotify={showToast}
+              />
+            )}
+
+            {route === 'track-reports' && (
+              <TrackReportsView
+                reports={reports}
+                selectedId={selectedReportId}
+                onSelectId={setSelectedReportId}
+                onNewVoiceReport={() => navigateTo('voice-report')}
+                onWithdrawReport={handleWithdrawReport}
+                onAddNote={handleAddNote}
+                onUpdateReportPhotos={handleUpdateReportPhotos}
+                speechActivity={speech.activity}
+                speechUnavailable={speech.unavailable}
+                onToggleSpeech={handleToggleSpeech}
+                onResetSpeech={speech.resetSpeech}
+                noteDraft={noteDraft}
+                onNoteDraftChange={setNoteDraft}
+                onNotify={showToast}
+              />
+            )}
+          </div>
+        </main>
+        <PrototypeFooter />
+      </div>
+
+      {authModalMode && (
+        <CitizenAuthModal
+          initialMode={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+          onSuccess={(user, isNew) => {
+            setCitizenUser(user)
+            setAuthModalMode(null)
+            syncAddressFromUser(user)
+            showToast(
+              isNew
+                ? `Welcome, ${user.fullName}! Your citizen account is ready.`
+                : `Welcome back, ${user.fullName}!`,
+            )
+          }}
+          onAdminSuccess={(officer) => {
+            saveAdminSession(officer)
+            setAdminOfficer(officer)
+            setAuthModalMode(null)
+            navigateTo('overview')
+            showToast(`Signed in as ${officer}`)
+          }}
+        />
+      )}
+
+      {profileModalOpen && citizenUser && (
+        <CitizenProfileModal
+          user={citizenUser}
+          onClose={() => setProfileModalOpen(false)}
+          onUpdated={(updated) => {
+            setCitizenUser(updated)
+            setProfileModalOpen(false)
+            syncAddressFromUser(updated)
+            showToast('Profile information updated.')
+          }}
+        />
+      )}
+
+      <div
+        role="status"
+        aria-live="polite"
+        className={`fixed bottom-6 right-6 z-50 transition-all duration-300 pointer-events-none ${
+          toast ? 'translate-y-0 opacity-100' : 'translate-y-24 opacity-0'
+        }`}
+      >
+        <div className="bg-inverse-surface text-inverse-on-surface px-space-md py-space-sm rounded-lg shadow-xl flex items-center gap-space-sm font-label-md text-label-md max-w-sm">
+          <span className="material-symbols-outlined text-inverse-primary text-[20px] shrink-0">
+            check_circle
+          </span>
+          <span>{toast}</span>
+        </div>
+      </div>
+    </>
   )
 }

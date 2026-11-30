@@ -78,15 +78,6 @@ export function loadDemoTickets(): DemoTicket[] {
   return tickets.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
 }
 
-export function saveDemoTicket(ticket: DemoTicket): boolean {
-  try {
-    window.localStorage.setItem(storagePrefix + ticket.reference, JSON.stringify(ticket))
-    return true
-  } catch {
-    return false
-  }
-}
-
 export function formatTicketTime(iso: string): string {
   return `${ticketTimeFormatter.format(new Date(iso))} IST`
 }

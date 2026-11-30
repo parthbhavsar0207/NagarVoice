@@ -1,42 +1,100 @@
-# Suno
+# NagarVoice (Suno) — Civic Voice Reporting & Triage Platform
 
-Suno is a hackathon prototype for preparing pothole reports in India by typing or dictating.
+NagarVoice is a multilingual civic grievance reporting and municipal triage web application built with React, TypeScript, Vite, and Tailwind CSS v4. Citizens can speak or type road, drainage, waterlogging, streetlight, obstruction, and traffic-safety issues in regional Indian languages, attach camera photos, pin exact GPS or manual addresses on a live map, inspect automatic English translations, and track resolution progress — while municipal administrators manage dispatch and ward advisories from a dedicated console.
+
+---
+
+## Core Features
+
+### 1. Voice-First Citizen Reporting & Modular Transcription
+- **Voice Capture & Waveform Monitoring** (`src/useSpeechRecognition.ts`): Handles microphone permissions (`prompt` / `granted` / `denied`), captures audio via `MediaRecorder` alongside live `Web Speech API` recognition, renders a real-time 24-bar audio frequency waveform (`AudioContext` + `AnalyserNode`), tracks recording duration (`MM:SS`), and supports `Retry Recording` / `Reprocess Audio` recovery on errors.
+- **Modular Transcription Architecture** (`src/services/transcription/`):
+  - `WebSpeechAudioProvider`: Active local browser provider supporting English (`en-IN`), Hindi (`hi-IN`), and Indian state/UT locales (`src/data/indianLanguages.ts`).
+  - `WisprFlowProvider`: Disabled adapter seam reserved strictly for future official Wispr Flow Voice Interface API credentials behind a server-side proxy (no client-side secrets or unauthorized endpoints).
+- **Live Regional-to-English Translation** (`src/services/translationService.ts`): Automatically translates regional Indian language transcripts (Telugu, Hindi, Marathi, Tamil, Kannada, Bengali, Gujarati, Malayalam, Punjabi, etc.) into English right beneath the original transcript with an on-demand **Translate to English** trigger.
+- **Post-Transcription AI Complaint Processor** (`src/services/civicAiProcessor.ts`): Extracts civic category, generates a concise complaint title and structured description, highlights English and Hindi location mentions, calculates multi-factor boundary-aware severity (`0–100` urgency score & SLA target), detects missing details, and prompts contextual clarification questions.
+
+### 2. Location, Live Mapping & Camera Evidence
+- **GPS, Search & Manual Address** (`src/components/LocationAddressControl.tsx`): Detects browser/IP geolocation, searches locations via OpenStreetMap Nominatim, or accepts structured manual street/area/city/state/pincode inputs.
+- **Dynamic Live Map Previews** (`src/components/DynamicMapPreview.tsx`): Centers interactive Esri World Street Map tiles directly on the citizen's coordinates, manual city/state, or inspected ticket across all views.
+- **Camera Capture & Photo Upload** (`src/components/PhotoCaptureControl.tsx`): Live device camera capture modal (`getUserMedia`) plus photo upload (up to 4 compressed JPEG images per report).
+
+### 3. Unified Auth, Profile Editing & Grievance Tracking
+- **Unified Sign In & Citizen Accounts** (`src/data/authStore.ts`, `src/components/CitizenAuthModal.tsx`, `src/components/CitizenProfileModal.tsx`): Salted `SHA-256` local citizen Sign Up / Sign In and an **Edit Profile** modal (name, contact, city, state, optional password update).
+- **Track Reports** (`src/views/TrackReportsView.tsx`): Filterable ticket timeline, English & regional transcript inspection with audio read-aloud (`SpeechSynthesis`), photo evidence management, citizen follow-up notes, withdrawal, share link, and CSV formula-safe export (`src/utils/exportCsv.ts`).
+
+### 4. Admin Authority Console (`#overview`)
+- **Role-Separated Access**: Citizens never see admin controls in public navigation. Municipal officers can sign in either via the main **Sign In** dialog or directly at `#overview` (`src/components/AdminAuthGate.tsx`).
+  - Officer IDs: `officer@bbmp.gov.in`, `admin`, or `ward112`
+  - PIN: `1120` *(override via `VITE_ADMIN_PIN` environment variable)*
+- **Control Room Operations** (`src/views/AuthorityDashboardView.tsx`): Real-time triage queue filtering (date window, ward zone, severity), crew **Dispatch** & **Resolve** actions, **Operating State** & **Set Address Manually** jurisdiction controls, full-width Geo-Triage Hotspot Map, category analytics, live **Broadcast Ward Advisory** alerts to citizens, and CSV queue exports.
+
+---
 
 ## Getting Started
 
-1. Install dependencies:
+1. **Install dependencies**
 
    ```bash
    npm install
    ```
 
-   > **Windows PowerShell note:** If `npm` is blocked by execution policy, run `npm.cmd install` instead.
+   > **Windows PowerShell note:** Use `npm.cmd` and `npx.cmd` if script execution policy restricts `npm`.
 
-2. Start the local development server:
+2. **Start the development server**
 
    ```bash
    npm run dev
    ```
 
-   (Or `npm.cmd run dev` in PowerShell.)
+   Open `http://localhost:5173` in desktop Chrome/Edge for full microphone & Web Speech support (`localhost` or HTTPS is required for microphone APIs).
 
-3. Open the local URL shown in the terminal (by default `http://localhost:5173`).
+3. **Typecheck & production build**
 
-## Try voice input
+   ```bash
+   npx tsc --noEmit
+   npm run build
+   ```
 
-1. Run `npm.cmd run dev -- --port 5174` and open the localhost URL in desktop Chrome.
-2. Choose **English (India)** or **Hindi** under **Speech language**. Use one language per recording.
-3. Select the microphone beside the field you want to dictate into. On the first screen, the large microphone targets the last field you focused and starts on the issue field.
-4. Allow microphone access when the browser asks. Speak a short phrase in the selected language, then let the browser finish or select **Stop** before changing fields. Suno adds the recognized words to the field, where you can edit them.
+---
 
-Speech recognition depends on your browser, device, and language availability. The browser may send audio to its speech service and require a network connection. Use localhost on the development computer or HTTPS on another device. If voice input is unavailable, microphone access is blocked, or the browser hears no words, you can still type. You can try dictation again after resolving a permission or connection issue.
+## Project Structure
 
-## Try the report flow
-
-1. Type or dictate the pothole description. Enter a location and select **Review report**, or leave it blank and select **Add location**.
-2. At the location prompt, enter a nearby road, shop, bus stop, or landmark and select **Review report**.
-3. Check both fields. Edit them here or select **Back to report details** to return to your draft.
-4. Select **Create demo ticket** to see the reference number, creation time in IST, and status timeline.
-5. Select **View demo tickets** and open a ticket to see its details. You can also **Start another report** from the confirmation screen. Tickets are stored in the same browser for this Suno URL when browser storage is available.
-
-The status **Received — demo only** means Suno recorded the demo ticket. The report is not sent to a government department, and Suno cannot track repairs.
+```text
+src/
+├── App.tsx                                   # App state, routing, cross-tab sync & modals
+├── main.tsx                                  # Root mount wrapped in ErrorBoundary
+├── index.css                                 # Calm Civic Clarity theme tokens & styles
+├── useSpeechRecognition.ts                   # MediaRecorder, AnalyserNode & Speech hook
+├── demoTickets.ts                            # Ticket ID generator & timestamp formatter
+├── components/
+│   ├── AdminAuthGate.tsx                     # Dedicated #overview admin login gate
+│   ├── CitizenAuthModal.tsx                  # Unified Citizen & Officer Sign In / Sign Up
+│   ├── CitizenProfileModal.tsx               # Citizen profile & password editor modal
+│   ├── DynamicMapPreview.tsx                 # Coordinate/geocoded Esri street tile renderer
+│   ├── ErrorBoundary.tsx                     # App-level React error boundary
+│   ├── LocationAddressControl.tsx            # GPS, Nominatim search & manual address UI
+│   ├── PhotoCaptureControl.tsx               # Live camera modal & JPEG upload control
+│   └── ShellNav.tsx                          # Sticky header, notifications, nav & footer
+├── data/
+│   ├── authStore.ts                          # Salted SHA-256 auth, session & profile store
+│   ├── brandAssets.ts                        # Brand logo & reference photo URLs
+│   ├── indianLanguages.ts                    # 28 Indian state/UT language definitions
+│   └── reportsStore.ts                       # Civic reports store & urgency scoring engine
+├── services/
+│   ├── civicAiProcessor.ts                   # Post-transcription NLP extraction & prompts
+│   ├── translationService.ts                 # Regional-to-English live translation helper
+│   └── transcription/
+│       ├── types.ts                          # Provider interface & metadata contracts
+│       ├── transcriptionService.ts           # Interchangeable provider registry
+│       └── providers/
+│           ├── webSpeechAudioProvider.ts     # Active local audio + speech provider
+│           └── wisprFlowProvider.ts          # Disabled server-proxy adapter seam
+├── utils/
+│   └── exportCsv.ts                          # CSV injection-safe exporter
+└── views/
+    ├── CitizenPortalView.tsx                 # Voice/quick-report home, map & recent cards
+    ├── VoiceReportStudioView.tsx             # Full studio, AI extraction & triage preview
+    ├── TrackReportsView.tsx                  # Ticket audit trail, photos & CSV export
+    └── AuthorityDashboardView.tsx            # Municipal triage queue, hotspot map & advisories
+```
