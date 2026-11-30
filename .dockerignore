@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.gitignore
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.vercel
+.vercel-cli
+.vercel-cli-cache
+.suno-browser-*
+.suno-visual-review
+.gstack

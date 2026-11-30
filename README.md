@@ -31,7 +31,32 @@ NagarVoice is a multilingual civic grievance reporting and municipal triage web 
 
 ---
 
-## Getting Started
+## Running with Docker
+
+Run the full production app using a single Docker Compose command (no API keys or `.env` file required):
+
+```bash
+git clone https://github.com/parthbhavsar0207/Suno.git
+cd Suno
+docker compose up --build
+```
+
+Open **http://localhost:3000** in desktop Chrome or Edge *(use `localhost` so browser `isSecureContext` enables microphone recording)*.
+
+To stop the container:
+
+```bash
+docker compose down
+```
+
+### Environment Variables & Prototype Limitations
+
+- **Zero Secrets Required:** The container builds and launches with no `.env` file or API keys. Optional configuration (`VITE_ADMIN_PIN`) is documented in `.env.example` with a placeholder value; because `VITE_*` variables are bundled client-side at build time, `VITE_ADMIN_PIN` is only a UI demo convenience and not secure authentication.
+- **Browser Persistence & Speech Limitations:** Reports, citizen accounts, and advisories persist locally in browser `localStorage`/`sessionStorage` (no backend database). Live speech dictation depends on browser `Web Speech API` / `MediaRecorder` support over `localhost`/HTTPS and falls back cleanly to typed input when unavailable. `WisprFlowProvider` remains intentionally disabled until authorized server-side credentials are provisioned.
+
+---
+
+## Getting Started (Local Development)
 
 1. **Install dependencies**
 

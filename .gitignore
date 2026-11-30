@@ -5,5 +5,6 @@ dist/
 .vercel-cli/
 .vercel-cli-cache/
 .env*
+!.env.example
 .suno-browser-*/
 .suno-visual-review/
